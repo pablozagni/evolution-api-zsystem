@@ -1085,6 +1085,14 @@ export class BaileysStartupService extends ChannelStartupService {
     ) => {
       try {
         for (const received of messages) {
+          // Resolve LID addressing to the phone number JID before any processing
+          if (
+            (received?.key?.addressingMode === 'lid' || received?.key?.remoteJid?.endsWith('@lid')) &&
+            received.key.remoteJidAlt
+          ) {
+            received.key.remoteJid = received.key.remoteJidAlt;
+          }
+
           if (
             received?.messageStubParameters?.some?.((param) =>
               [
