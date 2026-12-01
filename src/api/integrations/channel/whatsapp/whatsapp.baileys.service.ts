@@ -252,6 +252,7 @@ export class BaileysStartupService extends ChannelStartupService {
   private endSession = false;
   private logBaileys = this.configService.get<Log>('LOG').BAILEYS;
   private eventProcessingQueue: Promise<void> = Promise.resolve();
+  private historyProcessingQueue: Promise<void> = Promise.resolve();
 
   // Cache TTL constants (in seconds)
   private readonly MESSAGE_CACHE_TTL_SECONDS = 5 * 60; // 5 minutes - avoid duplicate message processing
@@ -636,6 +637,9 @@ export class BaileysStartupService extends ChannelStartupService {
       }
     }
 
+    // Evaluated once per socket: the counter is incremented while the first sync is still receiving chunks
+    const alreadySynced = (this.instance.authState.state.creds.accountSyncCounter ?? 0) > 0;
+
     const socketConfig: UserFacingSocketConfig = {
       ...options,
       version,
@@ -670,6 +674,16 @@ export class BaileysStartupService extends ChannelStartupService {
       },
       syncFullHistory: this.localSettings.syncFullHistory,
       shouldSyncHistoryMessage: (msg: proto.Message.IHistorySyncNotification) => {
+        // On a resumed session, waiting for RECENT history keeps Baileys buffering events, and live messages
+        // that are also in the history chunk get absorbed into it and never fire messages.upsert
+        if (
+          alreadySynced &&
+          !this.localSettings.syncFullHistory &&
+          msg.syncType === proto.HistorySync.HistorySyncType.RECENT
+        ) {
+          return false;
+        }
+
         return this.historySyncNotification(msg);
       },
       cachedGroupMetadata: this.getGroupMetadataCache,
@@ -1084,8 +1098,8 @@ export class BaileysStartupService extends ChannelStartupService {
       { messages, type, requestId }: { messages: WAMessage[]; type: MessageUpsertType; requestId?: string },
       settings: any,
     ) => {
-      try {
-        for (const received of messages) {
+      for (const received of messages) {
+        try {
           // Resolve LID addressing to the phone number JID before any processing
           if (
             (received?.key?.addressingMode === 'lid' || received?.key?.remoteJid?.endsWith('@lid')) &&
@@ -1396,10 +1410,9 @@ export class BaileysStartupService extends ChannelStartupService {
             if (isMedia) {
               if (this.configService.get<S3>('S3').ENABLE) {
                 try {
-                  if (isVideo && !this.configService.get<S3>('S3').SAVE_VIDEO) {
+                  const skipVideo = isVideo && !this.configService.get<S3>('S3').SAVE_VIDEO;
+                  if (skipVideo) {
                     this.logger.warn('Video upload is disabled. Skipping video upload.');
-                    // Skip video upload by returning early from this block
-                    return;
                   }
 
                   const message: any = received;
@@ -1407,16 +1420,14 @@ export class BaileysStartupService extends ChannelStartupService {
                   // Verificação adicional para garantir que há conteúdo de mídia real
                   const hasRealMedia = this.hasValidMediaContent(message);
 
+                  const media =
+                    !skipVideo && hasRealMedia ? await this.getBase64FromMediaMessage({ message }, true) : null;
+
                   if (!hasRealMedia) {
                     this.logger.warn('Message detected as media but contains no valid media content');
-                  } else {
-                    const media = await this.getBase64FromMediaMessage({ message }, true);
-
-                    if (!media) {
-                      this.logger.verbose('No valid media to upload (messageContextInfo only), skipping MinIO');
-                      return;
-                    }
-
+                  } else if (!skipVideo && !media) {
+                    this.logger.verbose('No valid media to upload (messageContextInfo only), skipping MinIO');
+                  } else if (media) {
                     const { buffer, mediaType, fileName, size } = media;
                     const mimetype = mimeTypes.lookup(fileName).toString();
                     const fullName = join(
@@ -1558,9 +1569,9 @@ export class BaileysStartupService extends ChannelStartupService {
               update: contactRaw,
               create: contactRaw,
             });
+        } catch (error) {
+          this.logger.error(error);
         }
-      } catch (error) {
-        this.logger.error(error);
       }
     },
 
@@ -1927,7 +1938,11 @@ export class BaileysStartupService extends ChannelStartupService {
 
             if (events['messaging-history.set']) {
               const payload = events['messaging-history.set'];
-              await this.messageHandle['messaging-history.set'](payload);
+              // Separate queue: importing thousands of messages must not hold back live ones.
+              // Chunks stay in order and the handler catches its own errors.
+              this.historyProcessingQueue = this.historyProcessingQueue.then(() =>
+                this.messageHandle['messaging-history.set'](payload),
+              );
             }
 
             if (events['messages.upsert']) {
