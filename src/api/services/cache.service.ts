@@ -45,6 +45,14 @@ export class CacheService {
     this.cache.set(key, value, ttl);
   }
 
+  /** Atomic "set if absent". true = the key was new (or cache is disabled). */
+  async setIfNotExists(key: string, value: any, ttl: number): Promise<boolean> {
+    if (!this.cache) {
+      return true;
+    }
+    return this.cache.setIfNotExists(key, value, ttl);
+  }
+
   public async hSet(key: string, field: string, value: any) {
     if (!this.cache) {
       return;

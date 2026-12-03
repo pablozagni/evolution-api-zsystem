@@ -48,6 +48,15 @@ export class RedisCache implements ICache {
     }
   }
 
+  async setIfNotExists(key: string, value: any, ttl: number) {
+    try {
+      return (await this.client.set(this.buildKey(key), JSON.stringify(value), { NX: true, EX: ttl })) !== null;
+    } catch (error) {
+      this.logger.error(error);
+      return true; // if Redis fails, never drop events
+    }
+  }
+
   async hSet(key: string, field: string, value: any) {
     try {
       const json = JSON.stringify(value, BufferJSON.replacer);

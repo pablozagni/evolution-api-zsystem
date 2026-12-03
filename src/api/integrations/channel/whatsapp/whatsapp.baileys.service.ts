@@ -83,6 +83,7 @@ import { Instance, Message } from '@prisma/client';
 import { createJid } from '@utils/createJid';
 import { fetchLatestWaWebVersion } from '@utils/fetchLatestWaWebVersion';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
+import { MESSAGES_UPDATE_DEDUPE_TTL_SECONDS } from '@utils/messageUpdate';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
 import { status } from '@utils/renderStatus';
 import { sendTelemetry } from '@utils/sendTelemetry';
@@ -1575,23 +1576,32 @@ export class BaileysStartupService extends ChannelStartupService {
 
         const updateKey = `${this.instance.id}_${key.id}_${update.status}`;
 
-        const cached = await this.baileysCache.get(updateKey);
+        // Plain status changes: one per instance + message + status within the window.
+        // Poll votes and content changes can differ with the same status, so they keep the timestamp check.
+        if (update.status !== undefined && !update.pollUpdates && update.message === undefined) {
+          const isNew = await this.baileysCache.setIfNotExists(
+            `status_${updateKey}`,
+            true,
+            MESSAGES_UPDATE_DEDUPE_TTL_SECONDS,
+          );
 
-        const secondsSinceEpoch = Math.floor(Date.now() / 1000);
-        console.log('CACHE:', { cached, updateKey, messageTimestamp: update.messageTimestamp, secondsSinceEpoch });
-
-        if (
-          (update.messageTimestamp && update.messageTimestamp === cached) ||
-          (!update.messageTimestamp && secondsSinceEpoch === cached)
-        ) {
-          this.logger.info(`Update Message duplicated ignored [avoid deadlock]: ${updateKey}`);
-          continue;
-        }
-
-        if (update.messageTimestamp) {
-          await this.baileysCache.set(updateKey, update.messageTimestamp, 30 * 60);
+          if (!isNew) {
+            this.logger.verbose(`Update Message duplicated ignored: ${updateKey}`);
+            continue;
+          }
         } else {
-          await this.baileysCache.set(updateKey, secondsSinceEpoch, 30 * 60);
+          const cached = await this.baileysCache.get(updateKey);
+          const secondsSinceEpoch = Math.floor(Date.now() / 1000);
+
+          if (
+            (update.messageTimestamp && update.messageTimestamp === cached) ||
+            (!update.messageTimestamp && secondsSinceEpoch === cached)
+          ) {
+            this.logger.info(`Update Message duplicated ignored [avoid deadlock]: ${updateKey}`);
+            continue;
+          }
+
+          await this.baileysCache.set(updateKey, update.messageTimestamp || secondsSinceEpoch, 30 * 60);
         }
 
         if (status[update.status] === 'READ' && key.fromMe) {

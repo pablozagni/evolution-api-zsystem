@@ -24,6 +24,14 @@ export class LocalCache implements ICache {
     return LocalCache.localCache.set(this.buildKey(key), value, ttl || this.conf.TTL);
   }
 
+  async setIfNotExists(key: string, value: any, ttl: number) {
+    if (LocalCache.localCache.has(this.buildKey(key))) {
+      return false;
+    }
+    LocalCache.localCache.set(this.buildKey(key), value, ttl);
+    return true;
+  }
+
   async has(key: string) {
     return LocalCache.localCache.has(this.buildKey(key));
   }

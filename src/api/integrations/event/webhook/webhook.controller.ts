@@ -4,6 +4,7 @@ import { WAMonitoringService } from '@api/services/monitor.service';
 import { wa } from '@api/types/wa.types';
 import { configService, Log, Webhook } from '@config/env.config';
 import { Logger } from '@config/logger.config';
+import { parseStatusFilter, shouldSendMessageUpdate } from '@utils/messageUpdate';
 // import { BadRequestException } from '@exceptions';
 import axios, { AxiosInstance } from 'axios';
 import * as jwt from 'jsonwebtoken';
@@ -68,6 +69,16 @@ export class WebhookController extends EventController implements EventControlle
     extra,
   }: EmitData): Promise<void> {
     if (integration && !integration.includes('webhook')) {
+      return;
+    }
+
+    if (
+      event === 'messages.update' &&
+      !shouldSendMessageUpdate(
+        data,
+        parseStatusFilter(configService.get<Webhook>('WEBHOOK').MESSAGES_UPDATE_STATUS_FILTER),
+      )
+    ) {
       return;
     }
 
@@ -210,7 +221,7 @@ export class WebhookController extends EventController implements EventControlle
     delaySeconds?: number,
   ): Promise<void> {
     const webhookConfig = configService.get<Webhook>('WEBHOOK');
-    const maxRetryAttempts = maxRetries ?? webhookConfig.RETRY?.MAX_ATTEMPTS ?? 10;
+    const maxRetryAttempts = maxRetries ?? webhookConfig.RETRY?.MAX_ATTEMPTS ?? 3;
     const initialDelay = delaySeconds ?? webhookConfig.RETRY?.INITIAL_DELAY_SECONDS ?? 5;
     const useExponentialBackoff = webhookConfig.RETRY?.USE_EXPONENTIAL_BACKOFF ?? true;
     const maxDelay = webhookConfig.RETRY?.MAX_DELAY_SECONDS ?? 300;

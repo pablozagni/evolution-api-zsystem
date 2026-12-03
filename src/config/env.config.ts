@@ -302,6 +302,7 @@ export type Webhook = {
   REQUEST?: {
     TIMEOUT_MS?: number;
   };
+  MESSAGES_UPDATE_STATUS_FILTER?: string;
   RETRY?: {
     MAX_ATTEMPTS?: number;
     INITIAL_DELAY_SECONDS?: number;
@@ -785,8 +786,9 @@ export class ConfigService {
         REQUEST: {
           TIMEOUT_MS: Number.parseInt(process.env?.WEBHOOK_REQUEST_TIMEOUT_MS) || 30000,
         },
+        MESSAGES_UPDATE_STATUS_FILTER: process.env?.WEBHOOK_MESSAGES_UPDATE_STATUS_FILTER,
         RETRY: {
-          MAX_ATTEMPTS: Number.parseInt(process.env?.WEBHOOK_RETRY_MAX_ATTEMPTS) || 10,
+          MAX_ATTEMPTS: Number.parseInt(process.env?.WEBHOOK_RETRY_MAX_ATTEMPTS) || 3,
           INITIAL_DELAY_SECONDS: Number.parseInt(process.env?.WEBHOOK_RETRY_INITIAL_DELAY_SECONDS) || 5,
           USE_EXPONENTIAL_BACKOFF: process.env?.WEBHOOK_RETRY_USE_EXPONENTIAL_BACKOFF !== 'false',
           MAX_DELAY_SECONDS: Number.parseInt(process.env?.WEBHOOK_RETRY_MAX_DELAY_SECONDS) || 300,
