@@ -1,4 +1,4 @@
-// Run: npx tsx --test tests/messageUpdate.test.ts
+// Run: npx tsx --conditions=import --test tests/messageUpdate.test.ts
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
